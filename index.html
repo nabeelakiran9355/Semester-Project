@@ -1,0 +1,992 @@
+<!DOCTYPE html>
+    <html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>THE GRAND MYSTERY - 3D Escape Room</title>
+
+        <script type="importmap">
+            {
+                "imports": {
+                    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+                }
+            }
+        </script>
+
+        <style>
+            *{box-sizing:border-box;margin:0;padding:0}
+
+            body {overflow:hidden; background:#100c09; color:white; font-family:Georgia, serif}
+            canvas {display: block}
+            #hud {position: absolute; top:18px; left:18px; width:255px; padding:17px; background:rgba(19,14,10,.9); border:1px solid #ad8150; border-radius:9px; line-height:1.8; z-index:5}
+            #hud h2{color:#e6bd7e; font-size:19px; margin-bottom:7px}
+            #progress, #inventory, #status{font-size:13px}
+            #progress{color:#f2d5a0}
+            #inventory{color:#b4dba0}
+            #status{color:#ddd}
+            #crosshair{position:absolute; top:50%; left:50%; width:12px; height:12px; border:2px solid white; border-radius:50%; transform:translate(-50%,-50%); pointer-events:none}
+            #interaction{position:absolute; top:56%; left:50%; transform:translateX(-50%); color:#ffe0a8; font-family:Arial; font-size:14px; text-shadow:0 2px 5px black; white-space:nowrap; pointer-events:none}
+            #controls{position:absolute; bottom:15px; left:50%; transform:translateX(-50%); background:#17110ddd; border:1px solid #80613c; border-radius:7px; padding:11px 17px; font:12px Arial; white-space:nowrap}
+            .overlay{position:absolute; inset:0; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.88); z-index:20; padding:15px}
+            .dialog{width:min(440px,95%); background:#20170f; border:1px solid #c59a5b; border-radius:12px; padding:28px; text-align:center; box-shadow:0 10px 50px #000}
+            .dialog h1,.dialog h2{color:#e9bd78; margin-bottom:18px}
+            .dialog h1{font-size:38px}
+            .dialog p{color:#eee0ca; line-height:1.8; margin-bottom:18px; font-family:Arial; font-size:14px}
+            button{border:0; padding:12px 22px; background:#a9783e; color:white; border-radius:5px; cursor:pointer; font-weight:bold; margin:4px}
+            button:hover{background:#d09b59}
+            #answer{display:block; width:100%; padding:13px; margin-bottom:13px; background:#100d09; color:white; border:1px solid #b48a53; border-radius:5px; text-align:center; font-size:18px}
+            #startScreen{display:flex}
+            .small{font-size:12px!important; color:#b6a68f!important}
+            @media(max-width:600px){
+            #hud{width:195px; padding:10px}
+            #hud h2{font-size:15px}
+            #controls{font-size:10px}
+            #interaction{font-size:11px}
+            }
+        </style>
+    </head>
+
+    <body>
+
+        <div id="startScreen" class="overlay">
+            <div class="dialog">
+            <h1>THE GRAND MYSTERY</h1>
+            <p>An abandoned mansion hides five mysterious secrets. Explore the ancient study, discover hidden clues, unlock the locker and find the golden exit key.</p>
+            <button id="start">ENTER THE MANSION</button>
+            <p class="small">WASD: Move | Mouse: Look | E: Interact</p>
+            </div>
+        </div>
+
+        <div id="hud">
+            <h2>THE GRAND MYSTERY</h2>
+            <div id="progress">Puzzles solved: 0 / 5</div>
+            <div id="inventory">Inventory: Empty</div>
+            <div id="status">Explore the mansion carefully.</div>
+        </div>
+
+            <div id="crosshair"></div>
+            <div id="interaction">Explore the room carefully</div>
+
+        <div id="controls">
+            WASD: Move &nbsp; | &nbsp; Mouse: Look &nbsp; | &nbsp; E: Interact &nbsp; | &nbsp; ESC: Release mouse
+        </div>
+
+        <div id="panel" class="overlay">
+            <div class="dialog">
+                <h2 id="panelTitle">Mystery</h2>
+                <p id="panelText"></p>
+                <input id="answer" placeholder="Enter your answer">
+                <button id="submit">SUBMIT</button>
+                <button id="close">CLOSE</button>
+            </div>
+        </div>
+
+        <div id="winScreen" class="overlay">
+            <div class="dialog">
+                <h1>YOU ESCAPED!</h1>
+                <p>You solved all five mysteries, discovered the secrets of the mansion and successfully escaped!</p>
+                <button onclick="location.reload()">PLAY AGAIN</button>
+            </div>
+        </div>
+
+        <script type="module">
+            import * as THREE from 'three';
+
+            /* 1. THREE.JS SETUP */
+
+            const scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x17110c);
+            scene.fog = new THREE.Fog(0x17110c,17,29);
+
+            const camera = new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,100);
+            camera.position.set(0,1.7,4.7);
+
+            const renderer = new THREE.WebGLRenderer({antialias:true});
+            renderer.setSize(innerWidth,innerHeight);
+            renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.outputColorSpace = THREE.SRGBColorSpace;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.15;
+
+            document.body.appendChild(renderer.domElement);
+
+            /* 2. LIGHTING */
+
+            scene.add(new THREE.HemisphereLight(0xffe3bd,0x39271c,1.15));
+
+            const mainLight = new THREE.PointLight(0xffc17d,170,22,2);
+            mainLight.position.set(0,5.1,0);
+            mainLight.castShadow = true;
+            mainLight.shadow.mapSize.set(1024,1024);
+            scene.add(mainLight);
+
+            const leftLight = new THREE.PointLight(0xffb66b,45,10);
+            leftLight.position.set(-4,3,0);
+            scene.add(leftLight);
+
+            const rightLight = new THREE.PointLight(0xffc078,45,10);
+            rightLight.position.set(4,3,-2);
+            scene.add(rightLight);
+
+            /* 3. MATERIALS */
+
+            function material(color,roughness=.8,metalness=0){
+                return new THREE.MeshStandardMaterial({color,roughness,metalness});
+            }
+
+            function texture(type){
+                const c = document.createElement('canvas');
+                c.width = 512;
+                c.height = 512;
+                const ctx = c.getContext('2d');
+
+                if(type === 'wood'){
+                    ctx.fillStyle = '#57371f';
+                    ctx.fillRect(0,0,512,512);
+
+                    for(let i=0;i<150;i++){
+                        ctx.globalAlpha=.18;
+                        ctx.strokeStyle=i%2?'#a47a4c':'#26170e';
+                        ctx.lineWidth=Math.random()*4+1;
+                        ctx.beginPath();
+                        let y=Math.random()*512;
+                        ctx.moveTo(0,y);
+                        ctx.bezierCurveTo(120,y-20,350,y+20,512,y);
+                        ctx.stroke();
+                    }
+                }
+                else if(type === 'wall'){
+                    ctx.fillStyle='#786047';
+                    ctx.fillRect(0,0,512,512);
+
+                    for(let y=0;y<512;y+=45){
+                        for(let x=0;x<512;x+=105){
+                            const offset=(Math.floor(y/45)%2)*52;
+                            ctx.fillStyle=['#806348','#917253','#70533c'][Math.floor(Math.random()*3)];
+                            ctx.fillRect(x+offset+3,y+3,99,40);
+                        }
+                    }
+                }
+                else{
+                    ctx.fillStyle='#77332d';
+                    ctx.fillRect(0,0,512,512);
+
+                    for(let i=0;i<512;i+=12){
+                        ctx.globalAlpha=.1;
+                        ctx.fillStyle=i%24?'#e2a078':'#321613';
+                        ctx.fillRect(i,0,3,512);
+                        ctx.fillRect(0,i,512,3);
+                    }
+                }
+
+                ctx.globalAlpha=1;
+                const t=new THREE.CanvasTexture(c);
+                t.wrapS=t.wrapT=THREE.RepeatWrapping;
+                t.colorSpace=THREE.SRGBColorSpace;
+                return t;
+            }
+
+                const woodTexture=texture('wood');
+                woodTexture.repeat.set(2,2);
+
+                const wallTexture=texture('wall');
+                wallTexture.repeat.set(3,2);
+
+                const fabricTexture=texture('fabric');
+
+                const wood=new THREE.MeshStandardMaterial({map:woodTexture,roughness:.8});
+                const wallMat=new THREE.MeshStandardMaterial({map:wallTexture,roughness:.95});
+                const carpetMat=new THREE.MeshStandardMaterial({map:fabricTexture,roughness:1});
+
+                const darkWood=material(0x28190f);
+                const gold=material(0xb58a4d,.35,.55);
+                const brass=material(0x886032,.3,.65);
+                const cream=material(0xd5c39f);
+                const black=material(0x171411);
+                const leather=material(0x40251d);
+                const green=material(0x304735);
+                const glass=material(0x293a48,.2,.3);
+                const red=material(0x8b2525);
+                const metal=material(0x55585c,.35,.7);
+
+            /* 4. OBJECT HELPERS */
+
+            function box(w,h,d,mat,x,y,z,parent=scene){
+                const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);
+                m.position.set(x,y,z);
+                m.castShadow=true;
+                m.receiveShadow=true;
+                parent.add(m);
+                return m;
+            }
+
+            function cylinder(rt,rb,h,mat,x,y,z,parent=scene){
+                const m=new THREE.Mesh(new THREE.CylinderGeometry(rt,rb,h,28),mat);
+                m.position.set(x,y,z);
+                m.castShadow=true;
+                m.receiveShadow=true;
+                parent.add(m);
+                return m;
+            }
+
+            function sphere(r,mat,x,y,z,parent=scene){
+                const m=new THREE.Mesh(new THREE.SphereGeometry(r,24,16),mat);
+                m.position.set(x,y,z);
+                m.castShadow=true;
+                parent.add(m);
+                return m;
+            }
+
+            /* 5. ROOM */
+
+            box(12,.2,12,wood,0,-.12,0);
+
+            for(let x=-5.5;x<=5.5;x+=.8) box(.018,.015,12,darkWood,x,0,0);
+            for(let z=-5.5;z<=5.5;z+=1.5) box(12,.015,.018,darkWood,0,0,z);
+
+            box(.2,6,12,wallMat,-6,3,0);
+            box(.2,6,12,wallMat,6,3,0);
+            box(4.6,6,.2,wallMat,-3.7,3,-6);
+            box(4.6,6,.2,wallMat,3.7,3,-6);
+            box(3,2.4,.2,wallMat,0,4.8,-6);
+            box(12,.2,12,wood,0,6,0);
+
+            box(.13,.25,11.8,darkWood,-5.83,.16,0);
+            box(.13,.25,11.8,darkWood,5.83,.16,0);
+            box(11.8,.25,.13,darkWood,0,.16,-5.83);
+
+            box(11.8,.13,.13,gold,0,5.78,-5.8);
+            box(.13,.13,11.8,gold,-5.8,5.78,0);
+            box(.13,.13,11.8,gold,5.8,5.78,0);
+
+            /* 6. RED CARPET */
+
+            box(7,.035,4.6,carpetMat,0,.025,1.1);
+            box(6.85,.025,.07,gold,0,.05,-1.13);
+            box(6.85,.025,.07,gold,0,.05,3.33);
+            box(.07,.025,4.4,gold,-3.43,.05,1.1);
+            box(.07,.025,4.4,gold,3.43,.05,1.1);
+
+            for(let x=-2.8;x<=2.8;x+=.7) sphere(.055,gold,x,.07,1.1);
+
+            /* 7. BOOKSHELF */
+
+            const shelf=new THREE.Group();
+            scene.add(shelf);
+            shelf.position.set(-4.7,0,-3.1);
+
+            box(2.25,4.5,.22,darkWood,0,2.25,0,shelf);
+            box(2.05,4.25,.1,wood,0,2.25,.16,shelf);
+
+            for(let y of [.25,1.3,2.4,3.5,4.35]) box(2.3,.14,.85,wood,0,y,.38,shelf);
+            for(let x of [-1.08,1.08]) box(.15,4.4,.9,darkWood,x,2.2,.38,shelf);
+
+            const bookColors=[0x8a3329,0x365b42,0x9d7845,0x34415d,0x704632,0x9b573d,0x4d6250,0x49334e];
+
+            for(let row=0;row<4;row++){
+                for(let i=0;i<8;i++){
+                    const h=.65+Math.random()*.28;
+                    const b=box(.18+Math.random()*.06,h,.52,
+                        material(bookColors[(i+row)%bookColors.length]),
+                        -.9+i*.25,.22+row*1.08+h/2,.33,shelf);
+                    b.rotation.z=(Math.random()-.5)*.035;
+                }
+            }
+
+            sphere(.17,gold,0,3.9,.4,shelf);
+            box(.45,.3,.4,green,.55,3.85,.4,shelf);
+
+            /* 8. STUDY TABLE */
+
+            const desk=new THREE.Group();
+            scene.add(desk);
+            desk.position.set(-4.1,0,.8);
+
+            box(3.2,.2,1.55,wood,0,1.5,0,desk);
+            box(3.05,.035,.07,gold,0,1.62,.72,desk);
+            box(3.05,.035,.07,gold,0,1.62,-.72,desk);
+            box(.07,.035,1.4,gold,-1.5,1.62,0,desk);
+            box(.07,.035,1.4,gold,1.5,1.62,0,desk);
+
+            for(let x of [-1.35,1.35]){
+                for(let z of [-.6,.6]){
+                    box(.18,1.45,.18,darkWood,x,.72,z,desk);
+                    box(.24,.12,.24,gold,x,.12,z,desk);
+                }
+            }
+
+            box(2.85,.62,.16,darkWood,0,1.1,.76,desk);
+
+            for(let x of [-.95,0,.95]){
+                box(.88,.43,.1,wood,x,1.1,.87,desk);
+                box(.12,.07,.055,gold,x,1.1,.94,desk);
+            }
+
+            box(.85,.025,.58,cream,.65,1.63,-.2,desk);
+            box(.7,.015,.48,material(0xb7a17b),.55,1.65,-.18,desk);
+
+            const pen=box(.48,.035,.04,brass,.65,1.68,-.35,desk);
+            pen.rotation.y=.3;
+
+            box(.58,.1,.42,green,-.75,1.68,-.2,desk);
+            box(.58,.035,.42,cream,-.75,1.75,-.2,desk);
+
+            const lensRing=new THREE.Mesh(new THREE.TorusGeometry(.14,.025,12,32),gold);
+            lensRing.position.set(1.05,1.67,.28);
+            desk.add(lensRing);
+
+            const lensGrip=box(.045,.34,.045,darkWood,1.1,1.48,.28,desk);
+            lensGrip.rotation.z=-.35;
+
+            cylinder(.25,.3,.1,gold,-1.1,1.65,.15,desk);
+            cylinder(.045,.055,.55,brass,-1.1,1.97,.15,desk);
+
+            const shade=new THREE.Mesh(new THREE.CylinderGeometry(.15,.35,.32,32),material(0xa87b42));
+            shade.position.set(-1.1,2.35,.15);
+            shade.castShadow=true;
+            desk.add(shade);
+
+            const lampLight=new THREE.PointLight(0xffb45f,55,7);
+            lampLight.position.set(-1.1,2.2,.15);
+            desk.add(lampLight);
+
+            /* 9. CHAIR */
+
+            const chair=new THREE.Group();
+            scene.add(chair);
+            chair.position.set(-4.1,0,2.65);
+            chair.rotation.y=Math.PI;
+            chair.scale.set(1.3,1.3,1.3);
+
+            for(let x of [-.35,.35]){
+                for(let z of [-.3,.3]){
+                    box(.13,.85,.13,darkWood,x,.42,z,chair);
+                    box(.18,.1,.18,gold,x,.08,z,chair);
+                }
+            }
+
+            box(.9,.18,.82,leather,0,.92,0,chair);
+            box(.78,.06,.72,material(0x754538),0,1.04,0,chair);
+            box(1,.18,.15,darkWood,0,1.85,-.34,chair);
+            box(1,.18,.15,darkWood,0,1.35,-.34,chair);
+            box(.15,.7,.15,darkWood,-.43,1.6,-.34,chair);
+            box(.15,.7,.15,darkWood,.43,1.6,-.34,chair);
+            box(.68,.55,.1,leather,0,1.6,-.25,chair);
+            box(.5,.035,.025,gold,0,1.85,-.18,chair);
+            sphere(.07,gold,0,1.62,-.18,chair);
+
+            for(let x of [-.57,.57]){
+                box(.14,.48,.14,darkWood,x,1.15,0,chair);
+                box(.18,.12,.95,wood,x,1.42,0,chair);
+            }
+
+            /* 10. CLOCK */
+
+            const clock=new THREE.Group();
+            scene.add(clock);
+            clock.position.set(2.4,0,-5.7);
+
+            box(1.3,3.9,.35,darkWood,0,1.95,0,clock);
+            box(1.08,3.7,.12,wood,0,1.95,.22,clock);
+            box(1.55,.2,.48,gold,0,3.95,.05,clock);
+            sphere(.16,gold,0,4.15,.05,clock);
+
+            cylinder(.56,.56,.08,gold,0,3.25,.34,clock);
+            cylinder(.47,.47,.07,cream,0,3.25,.4,clock);
+
+            for(let i=0;i<12;i++){
+                const a=i*Math.PI/6;
+                sphere(.035,darkWood,Math.sin(a)*.36,3.25+Math.cos(a)*.36,.45,clock);
+            }
+
+            const hand1=box(.035,.3,.025,darkWood,0,3.32,.49,clock);
+            const hand2=box(.035,.42,.025,red,0,3.35,.51,clock);
+            hand1.rotation.z=.5;
+            hand2.rotation.z=-.8;
+
+            box(.65,1.3,.05,glass,0,1.75,.32,clock);
+            cylinder(.025,.025,.65,gold,0,1.65,.42,clock);
+            sphere(.16,gold,0,1.28,.42,clock);
+
+            /* 11. PAINTING */
+
+            const painting=new THREE.Group();
+            scene.add(painting);
+            painting.position.set(-2.3,3.3,-5.72);
+
+            box(2.1,2.6,.15,gold,0,0,0,painting);
+            box(1.86,2.36,.08,green,0,0,.1,painting);
+            box(1.7,.65,.025,material(0x4b5a4a),0,-.65,.17,painting);
+
+            const mountain=new THREE.Mesh(new THREE.ConeGeometry(.65,.9,4),material(0x463d31));
+            mountain.position.set(-.4,-.15,.2);
+            painting.add(mountain);
+
+            const mountain2=mountain.clone();
+            mountain2.scale.set(.75,.8,.75);
+            mountain2.position.set(.4,-.25,.21);
+            painting.add(mountain2);
+
+            sphere(.16,gold,.55,.72,.2,painting);
+            box(2.15,.08,.17,gold,0,1.25,0,painting);
+            box(2.15,.08,.17,gold,0,-1.25,0,painting);
+
+            /* 12. COMBINATION LOCKER (FORMER SAFE) */
+
+            const safe=new THREE.Group();
+            scene.add(safe);
+            safe.position.set(4.9,.9,-2.5);
+
+            box(1.55,1.85,1.05,black,0,.95,0,safe);
+            box(1.35,1.65,.14,metal,0,.95,.57,safe);
+            box(1.05,1.35,.045,gold,0,.95,.67,safe);
+            box(.95,1.25,.045,black,0,.95,.7,safe);
+
+            const dial=new THREE.Mesh(new THREE.TorusGeometry(.25,.045,16,40),gold);
+            dial.position.set(0,1.05,.76);
+            safe.add(dial);
+
+            cylinder(.17,.17,.08,metal,0,1.05,.74,safe);
+
+            for(let i=0;i<12;i++){
+                const a=i*Math.PI/6;
+                sphere(.025,cream,Math.cos(a)*.19,1.05+Math.sin(a)*.19,.81,safe);
+            }
+
+            cylinder(.06,.06,.12,gold,.43,.75,.77,safe);
+            sphere(.12,gold,.43,.75,.85,safe);
+
+            for(let y of [.4,1.5]){
+                box(.1,.22,.12,brass,-.68,y,.66,safe);
+            }
+
+            /* 13. EXIT DOOR */
+
+            const door=new THREE.Group();
+            scene.add(door);
+            door.position.set(0,1.8,-5.72);
+
+            box(2.5,3.8,.3,darkWood,0,0,0,door);
+            box(2.15,3.55,.13,wood,0,0,.2,door);
+
+            for(let y of [-1.05,0,1.05]){
+                box(1.75,.75,.07,darkWood,0,y,.29,door);
+                box(1.58,.59,.04,wood,0,y,.34,door);
+            }
+
+            sphere(.1,gold,.8,0,.42,door);
+            cylinder(.055,.055,.04,black,.8,-.25,.44,door);
+            box(2.65,.15,.35,gold,0,1.95,.05,door);
+
+            /* 14. WINDOW */
+
+            const windowGroup=new THREE.Group();
+            scene.add(windowGroup);
+            windowGroup.position.set(5.75,3.4,2.1);
+
+            box(.18,2.4,2.5,darkWood,0,0,0,windowGroup);
+            box(.1,2.15,2.25,glass,-.1,0,0,windowGroup);
+            box(.1,2.2,.1,gold,-.18,0,0,windowGroup);
+            box(.1,.1,2.2,gold,-.18,0,0,windowGroup);
+
+            /* 15. DECORATIONS */
+
+            for(let x of [-4.8,4.8]){
+                const s=new THREE.Group();
+                scene.add(s);
+                s.position.set(x,3.7,-5.65);
+
+                box(.15,.35,.16,gold,0,0,0,s);
+                cylinder(.08,.08,.35,cream,0,.3,.1,s);
+
+                const l=new THREE.PointLight(0xffb66b,22,5);
+                l.position.set(0,.55,.3);
+                s.add(l);
+            }
+
+            const plant=new THREE.Group();
+            scene.add(plant);
+            plant.position.set(4.8,0,4.4);
+
+            cylinder(.28,.38,.5,material(0x60402a),0,.25,0,plant);
+
+            for(let i=0;i<7;i++){
+                const leaf=new THREE.Mesh(new THREE.ConeGeometry(.14,.8,8),green);
+                const a=i*Math.PI*2/7;
+                leaf.position.set(Math.cos(a)*.2,.9,Math.sin(a)*.2);
+                leaf.rotation.z=Math.cos(a)*.45;
+                leaf.rotation.x=Math.sin(a)*.45;
+                plant.add(leaf);
+            }
+
+            const side=new THREE.Group();
+            scene.add(side);
+            side.position.set(4.4,0,3.8);
+
+            box(.9,.12,.9,wood,0,.9,0,side);
+
+            for(let x of [-.32,.32]){
+                for(let z of [-.32,.32]){
+                    box(.09,.9,.09,darkWood,x,.45,z,side);
+                }
+            }
+
+            cylinder(.13,.16,.22,gold,0,1.12,0,side);
+            sphere(.16,material(0x9a4d32),0,1.32,0,side);
+
+            /* 16. INTERACTION HITBOXES */
+
+            const interactionObjects=[];
+
+            const hitboxMaterial=new THREE.MeshBasicMaterial({
+                color:0xffffff,
+                transparent:true,
+                opacity:0,
+                colorWrite:false,
+                depthWrite:false,
+                side:THREE.DoubleSide
+            });
+
+            function createInteractionBox(x,y,z,w,h,d,action){
+                const hitbox=new THREE.Mesh(
+                    new THREE.BoxGeometry(w,h,d),
+                    hitboxMaterial
+                );
+
+                hitbox.position.set(x,y,z);
+                hitbox.userData.action=action;
+
+                scene.add(hitbox);
+                interactionObjects.push(hitbox);
+
+                return hitbox;
+            }
+
+            createInteractionBox(-4.7,2.3,-2.35,2.6,4.5,1.0,'books');
+            createInteractionBox(-4.1,1.10,1.76,1.15,.65,.65,'drawer');
+            createInteractionBox(2.4,2.1,-5.45,2.2,4.5,1.3,'clock');
+            createInteractionBox(-2.3,3.3,-5.55,2.7,3.2,1.0,'painting');
+            createInteractionBox(4.9,1.85,-2.0,2.2,2.5,1.7,'safe');
+            createInteractionBox(0,1.8,-5.48,3.0,4.2,1.2,'door');
+
+            /* 17. GAME STATE */
+
+            let booksSolved=false;
+            let drawerSolved=false;
+            let clockSolved=false;
+            let paintingSolved=false;
+            let safeSolved=false;
+            let hasKey=false;
+
+            let currentAction=null;
+            let locked=false;
+            let panelOpen=false;
+            let activeSubmit=null;
+
+            const panel=document.getElementById('panel');
+            const panelTitle=document.getElementById('panelTitle');
+            const panelText=document.getElementById('panelText');
+            const answer=document.getElementById('answer');
+            const submit=document.getElementById('submit');
+            const status=document.getElementById('status');
+            const interaction=document.getElementById('interaction');
+
+            function solvedCount(){
+                return [booksSolved,drawerSolved,clockSolved,paintingSolved,safeSolved].filter(Boolean).length;
+            }
+
+            function updateHUD(){
+                document.getElementById('progress').textContent='Puzzles solved: '+solvedCount()+' / 5';
+                document.getElementById('inventory').textContent=hasKey?'Inventory: Golden Exit Key':'Inventory: Empty';
+            }
+
+            function openPanel(title,text,placeholder,callback){
+                panelOpen=true;
+                document.exitPointerLock();
+
+                panelTitle.textContent=title;
+                panelText.textContent=text;
+                answer.value='';
+                answer.placeholder=placeholder||'';
+                answer.style.display=placeholder?'block':'none';
+                submit.style.display=placeholder?'inline-block':'none';
+                submit.textContent='SUBMIT';
+
+                activeSubmit=callback;
+                panel.style.display='flex';
+
+                if(placeholder) answer.focus();
+            }
+
+            function closePanel(){
+                panel.style.display='none';
+                panelOpen=false;
+                activeSubmit=null;
+            }
+
+            document.getElementById('close').onclick=closePanel;
+
+            submit.onclick=()=>{
+                if(activeSubmit) activeSubmit(answer.value.trim());
+            };
+
+            answer.addEventListener('keydown',e=>{
+                if(e.key==='Enter'&&activeSubmit){
+                    activeSubmit(answer.value.trim());
+                }
+            });
+
+            /* 18. PUZZLE INTERACTIONS */
+
+            function interact(action){
+
+                if(action==='books'){
+
+                    if(booksSolved){
+                        openPanel('BOOKSHELF','The bookshelf mechanism is already activated.',null,null);
+                        return;
+                    }
+
+                    openPanel(
+                        'THE BOOKSHELF SECRET',
+                        'A hidden note says: First number is 3. Second is 1. Third is 4. Fourth is 2. Find the four digit code.',
+                        'Enter four digit code',
+                        value=>{
+                            if(value==='3142'){
+                                booksSolved=true;
+                                updateHUD();
+                                status.textContent='Bookshelf unlocked!';
+
+                                openPanel(
+                                    'SECRET UNLOCKED',
+                                    'You hear a clicking sound from the study table. Its drawer mechanism is now released.',
+                                    null,null
+                                );
+                            }else{
+                                panelText.textContent='Incorrect code. Observe the bookshelf clue again.';
+                            }
+                        }
+                    );
+                }
+
+                else if(action==='drawer'){
+
+                    if(!booksSolved){
+                        openPanel('LOCKED DRAWER','This drawer is locked. Discover the bookshelf secret first.',null,null);
+                        return;
+                    }
+
+                    if(drawerSolved){
+                        openPanel('THE HIDDEN NOTE','The note says: Set the grandfather clock to 10:10.',null,null);
+                        return;
+                    }
+
+                    drawerSolved=true;
+                    updateHUD();
+
+                    openPanel(
+                        'THE HIDDEN NOTE',
+                        'Inside the drawer is a note: "When the short hand points to TEN and the long hand points to TWO, the painting will reveal its secret."',
+                        null,null
+                    );
+                }
+
+                else if(action==='clock'){
+
+                    if(!drawerSolved){
+                        openPanel('GRANDFATHER CLOCK','The clock has a hidden mechanism. Find a clue in the study table first.',null,null);
+                        return;
+                    }
+
+                    if(clockSolved){
+                        openPanel('CLOCK','The clock has already been activated.',null,null);
+                        return;
+                    }
+
+                    openPanel(
+                        'CLOCK PUZZLE',
+                        'Set the clock according to the handwritten note. Enter four digits without a colon.',
+                        'Example: 1010',
+                        value=>{
+                            if(value==='1010'){
+                                clockSolved=true;
+                                updateHUD();
+
+                                openPanel(
+                                    'CLOCK ACTIVATED',
+                                    'A secret mechanism clicks behind the wall painting. Inspect the painting!',
+                                    null,null
+                                );
+                            }else{
+                                panelText.textContent='Wrong time. Read the note again.';
+                            }
+                        }
+                    );
+                }
+
+                else if(action==='painting'){
+
+                    if(!clockSolved){
+                        openPanel('ANTIQUE PAINTING','Something is hidden behind this painting. Activate the grandfather clock first.',null,null);
+                        return;
+                    }
+
+                    if(paintingSolved){
+                        openPanel('SECRET MESSAGE','The three digit locker code is 258.',null,null);
+                        return;
+                    }
+
+                    paintingSolved=true;
+                    updateHUD();
+
+                    openPanel(
+                        'HIDDEN COMPARTMENT',
+                        'Behind the painting you discover three numbers carved into the wall: 2 - 5 - 8. Remember this combination!',
+                        null,null
+                    );
+                }
+
+                else if(action==='safe'){
+
+                    if(!paintingSolved){
+                        openPanel('LOCKED LOCKER','The locker requires a three digit combination. Search the mansion for a clue.',null,null);
+                        return;
+                    }
+
+                    if(safeSolved){
+                        openPanel('OPEN LOCKER','You already collected the golden exit key!',null,null);
+                        return;
+                    }
+
+                    openPanel(
+                        'LOCKER COMBINATION',
+                        'Enter the three digit combination discovered behind the painting.',
+                        'Enter three digits',
+                        value=>{
+                            if(value==='258'){
+                                safeSolved=true;
+                                hasKey=true;
+                                updateHUD();
+
+                                openPanel(
+                                    'GOLDEN KEY FOUND!',
+                                    'The locker opens. You have discovered the golden exit key! Now unlock the mansion door.',
+                                    null,null
+                                );
+                            }else{
+                                panelText.textContent='Incorrect combination. Check the hidden painting clue.';
+                            }
+                        }
+                    );
+                }
+
+                else if(action==='door'){
+
+                    if(!hasKey){
+                        openPanel('LOCKED EXIT','The mansion door requires the golden key. Solve all five mysteries first.',null,null);
+                        return;
+                    }
+
+                    openPanel(
+                        'FINAL ESCAPE',
+                        'You have solved every puzzle and found the golden key. Are you ready to escape?',
+                        null,null
+                    );
+
+                    submit.style.display='inline-block';
+                    submit.textContent='ESCAPE NOW';
+
+                    activeSubmit=()=>{
+                        closePanel();
+                        document.getElementById('winScreen').style.display='flex';
+                    };
+                }
+            }
+
+            /* 19. PLAYER CONTROLS */
+
+            const keys={};
+
+            document.addEventListener('keydown',e=>{
+                keys[e.code]=true;
+
+                if(e.code==='KeyE'&&!e.repeat&&!panelOpen&&currentAction){
+                    interact(currentAction);
+                }
+
+                if(e.code==='Escape'&&panelOpen){
+                    closePanel();
+                }
+            });
+
+            document.addEventListener('keyup',e=>{
+                keys[e.code]=false;
+            });
+
+            let yaw=0;
+            let pitch=0;
+
+            document.addEventListener('mousemove',e=>{
+                if(!locked||panelOpen) return;
+
+                yaw-=e.movementX*.002;
+                pitch-=e.movementY*.002;
+                pitch=THREE.MathUtils.clamp(pitch,-1.25,1.25);
+
+                camera.rotation.set(pitch,yaw,0,'YXZ');
+            });
+
+            renderer.domElement.addEventListener('click',()=>{
+                if(!locked&&!panelOpen){
+                    renderer.domElement.requestPointerLock();
+                }
+            });
+
+            document.addEventListener('pointerlockchange',()=>{
+                locked=document.pointerLockElement===renderer.domElement;
+            });
+
+            document.getElementById('start').onclick=()=>{
+                document.getElementById('startScreen').style.display='none';
+                renderer.domElement.requestPointerLock();
+            };
+
+            /* 20. MOVEMENT */
+
+            function movePlayer(){
+
+                if(!locked||panelOpen) return;
+
+                const forward=new THREE.Vector3();
+                camera.getWorldDirection(forward);
+                forward.y=0;
+                forward.normalize();
+
+                const right=new THREE.Vector3();
+                right.crossVectors(forward,camera.up).normalize();
+
+                const movement=new THREE.Vector3();
+
+                if(keys.KeyW||keys.ArrowUp) movement.add(forward);
+                if(keys.KeyS||keys.ArrowDown) movement.sub(forward);
+                if(keys.KeyA||keys.ArrowLeft) movement.sub(right);
+                if(keys.KeyD||keys.ArrowRight) movement.add(right);
+
+                if(movement.length()>0){
+                    movement.normalize().multiplyScalar(.075);
+                    camera.position.add(movement);
+                }
+
+                camera.position.x=THREE.MathUtils.clamp(camera.position.x,-5.3,5.3);
+                camera.position.z=THREE.MathUtils.clamp(camera.position.z,-5.3,5.3);
+                camera.position.y=1.7;
+            }
+
+            /* 21. OBJECT DETECTION */
+
+            const raycaster=new THREE.Raycaster();
+            const centerPoint=new THREE.Vector2(0,0);
+
+            raycaster.near=0;
+            raycaster.far=10;
+
+            const cameraDirection=new THREE.Vector3();
+            const targetDirection=new THREE.Vector3();
+            const targetPoint=new THREE.Vector3();
+
+            function detectObject(){
+
+                currentAction=null;
+                interaction.textContent='Explore the room carefully';
+
+                camera.updateMatrixWorld(true);
+                scene.updateMatrixWorld(true);
+
+                raycaster.setFromCamera(centerPoint,camera);
+
+                const hits=raycaster.intersectObjects(interactionObjects,false);
+
+                if(hits.length>0 && hits[0].distance<=10){
+                    const action=hits[0].object.userData.action;
+                    if(action) currentAction=action;
+                }
+
+                if(!currentAction){
+
+                    camera.getWorldDirection(cameraDirection);
+
+                    let bestScore=-Infinity;
+                    let bestAction=null;
+
+                    for(const obj of interactionObjects){
+
+                        obj.getWorldPosition(targetPoint);
+                        targetDirection.subVectors(targetPoint,camera.position);
+
+                        const distance=targetDirection.length();
+
+                        if(distance<.1 || distance>6.5) continue;
+
+                        targetDirection.normalize();
+
+                        const facing=cameraDirection.dot(targetDirection);
+
+                        if(facing<.82) continue;
+
+                        const score=(facing*10)-distance;
+
+                        if(score>bestScore){
+                            bestScore=score;
+                            bestAction=obj.userData.action;
+                        }
+                    }
+
+                    if(bestAction) currentAction=bestAction;
+                }
+
+                if(currentAction){
+
+                    const displayName=currentAction==='safe'
+                        ?'LOCKER'
+                        :currentAction.toUpperCase();
+
+                    interaction.textContent='Press E to interact with '+displayName;
+                }
+            }
+
+            /* 22. ANIMATION */
+
+            function animate(){
+
+                requestAnimationFrame(animate);
+
+                movePlayer();
+
+                if(!panelOpen){
+                    detectObject();
+                }else{
+                    currentAction=null;
+                    interaction.textContent='';
+                }
+
+                mainLight.intensity=170+Math.sin(Date.now()*.003)*3;
+
+                renderer.render(scene,camera);
+            }
+
+            updateHUD();
+            animate();
+
+            /* 23. RESIZE */
+
+            window.addEventListener('resize',()=>{
+                camera.aspect=innerWidth/innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(innerWidth,innerHeight);
+            });
+
+        </script>
+    </body>
+</html>
