@@ -1,5 +1,7 @@
+
 const express = require('express');
 const mongoose = require('mongoose');
+const path = require('path');
 require('dotenv').config();
 
 const app = express();
@@ -15,13 +17,13 @@ mongoose.connect(process.env.MONGO_URI)
         console.log('MongoDB Connection Error:', error);
     });
 
-// Home Route
+// Home Route - Open 3D Escape Room
 app.get('/', (req, res) => {
-    res.send('3D Escape Room Backend is Running!');
+    res.sendFile(path.join(__dirname, 'index.html'));
 });
 
-const PORT = 5000;
+const PORT = process.env.PORT || 5000;
 
 app.listen(PORT, () => {
-    console.log(`Server is running on http://localhost:${PORT}`);
+    console.log(`Server is running on port ${PORT}`);
 });
